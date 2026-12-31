@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { APIKEY_PROVIDERS } from "@/shared/constants/providers.js";
 import { getDefaultModel } from "open-sse/config/providerModels.js";
@@ -8,11 +8,82 @@ import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 
 vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: vi.fn() }));
 
+const mocks = vi.hoisted(() => ({
+  getProviderConnectionById: vi.fn(),
+  updateProviderConnection: vi.fn(),
+  resolveConnectionProxyConfig: vi.fn(),
+  testProxyUrl: vi.fn(),
+}));
+
+vi.mock("@/lib/localDb", () => ({
+  getProviderConnectionById: mocks.getProviderConnectionById,
+  updateProviderConnection: mocks.updateProviderConnection,
+}));
+
+vi.mock("@/lib/network/connectionProxy", () => ({
+  resolveConnectionProxyConfig: mocks.resolveConnectionProxyConfig,
+}));
+
+vi.mock("@/lib/network/proxyTest", () => ({
+  testProxyUrl: mocks.testProxyUrl,
+}));
+
+const originalFetch = global.fetch;
+const { testSingleConnection } = await import("../../src/app/api/providers/[id]/test/testUtils.js");
+
 const provider = "deftrouter";
 const model = "gpt-6.3-astra";
 
 describe("Deftrouter chat", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    global.fetch = vi.fn();
+    mocks.resolveConnectionProxyConfig.mockResolvedValue({});
+    mocks.testProxyUrl.mockResolvedValue({ ok: true });
+    mocks.updateProviderConnection.mockResolvedValue(undefined);
+    mocks.getProviderConnectionById.mockResolvedValue({
+      id: "deftrouter-connection",
+      provider,
+      authType: "apikey",
+      apiKey: "valid-key",
+      providerSpecificData: {},
+    });
+  });
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
+
+  it("tests a saved connection against the registry models probe", async () => {
+    global.fetch.mockResolvedValue(new Response(JSON.stringify({ data: [] }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    const result = await testSingleConnection("deftrouter-connection");
+
+    expect(result.valid).toBe(true);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const [url, options] = global.fetch.mock.calls[0];
+    expect(url).toBe("https://api.deftrouter.com/v1/models");
+    expect(options.headers).toMatchObject({ Authorization: "Bearer valid-key" });
+    expect(mocks.updateProviderConnection).toHaveBeenCalledWith(
+      "deftrouter-connection",
+      expect.objectContaining({ testStatus: "active", lastError: null }),
+    );
+  });
+
+  it("reports an invalid key from the saved-connection probe instead of unsupported", async () => {
+    global.fetch.mockResolvedValue(new Response(null, { status: 401 }));
+
+    const result = await testSingleConnection("deftrouter-connection");
+
+    expect(result).toEqual(expect.objectContaining({ valid: false, error: "Invalid API key" }));
+    expect(mocks.updateProviderConnection).toHaveBeenCalledWith(
+      "deftrouter-connection",
+      expect.objectContaining({ testStatus: "error", lastError: "Invalid API key" }),
+    );
+  });
 
   it("offers one API key entry and validates with the model list", () => {
     expect(REGISTRY.flat().filter((entry) => entry.id === provider)).toHaveLength(1);
