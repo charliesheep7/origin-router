@@ -1338,6 +1338,16 @@
     "validateUrl": "https://www.runcrate.ai/api/v1/billing/balance",
     "format": "openai"
   },
+  "deftrouter": {
+    "baseUrl": "https://api.deftrouter.com/v1/chat/completions",
+    "validateUrl": "https://api.deftrouter.com/v1/models",
+    "auth": {
+      "combined": true,
+      "header": "Authorization",
+      "scheme": "bearer"
+    },
+    "format": "openai"
+  },
   "deepinfra": {
     "baseUrl": "https://api.deepinfra.com/v1/openai/chat/completions",
     "validateUrl": "https://api.deepinfra.com/v1/openai/models",
